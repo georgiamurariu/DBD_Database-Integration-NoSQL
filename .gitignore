@@ -20,3 +20,4 @@ credentials/
 *.key
 *.p12
 *.pfx
+sql-preview*.json

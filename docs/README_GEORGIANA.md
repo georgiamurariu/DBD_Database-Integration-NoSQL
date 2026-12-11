@@ -1,23 +1,76 @@
-# Georgiana — SQL connection and extraction
+# Georgiana — PostgreSQL extraction
 
-**All implementation tasks are NOT STARTED.** Own the read-only path from Project 1 to Ioana's transformer.
+The read-only extractor and CLI are implemented. The live Project 1 run is pending. No MongoDB configuration is needed.
 
-## Files and implementation checklist
+## Source and setup
 
-- [ ] In `sql/` record the submitted Project 1 revision and reproduce it using the [setup checklist](../sql/README.md). Compare CREATE TABLE statements and migrations with the live database catalog.
-- [ ] Trace primary and foreign keys in the ER diagram and DDL. If EyeTrackDB is confirmed, evaluate `processed.sessions` → `processed.gaze_samples` → `processed.eye_measurements` via `session_id` and `sample_id`. Check actual row counts before choosing three tables.
-- [ ] In `app/sql/connection.py` implement `get_engine()` using Settings and the confirmed SQLAlchemy driver. Require a SELECT-only account. Implement `get_session()` with bounded lifetime and cleanup on failure.
-- [ ] In `app/sql/models.py` map the selected tables including schema names, nullable columns, key types and constraints. Avoid creating or altering source tables.
-- [ ] Agree with Ioana on a small sanitized fixture before coding `extract_records()` in `app/sql/extractor.py`. Return source table identity, records, primary key values and foreign key targets. Preserve nulls and original precision. Avoid flattening joins that duplicate parent records.
-- [ ] In `scripts/extract_sql.py` implement `main()` to report counts and sanitized errors. Return nonzero on failure. Keep credentials and raw rows out of logs.
-- [ ] In `tests/test_sql.py` cover missing configuration, connection failure, empty results, key preservation, nullable relationships and session cleanup. Compare extraction counts to independent SELECT counts on an approved test source.
+EyeTrackDB uses PostgreSQL 17. Its Compose configuration publishes database `eyetrackdb` on host `127.0.0.1:5434`. Use the existing populated instance. Project 2 never initializes tables or runs Project 1's ETL.
 
-## Definition of done
+1. From the Project 2 root, activate the environment and install dependencies as described in the [main README](../README.md).
+2. If there is no local configuration, run `cp -n .env.example .env`. Set the following variable privately, replacing placeholders with a reader account. URL-encode special characters in credentials. Use the actual host and port if different.
 
-- [ ] A teammate can reproduce the source and run `python -m scripts.extract_sql` using read-only access.
-- [ ] `pytest tests/test_sql.py` passes with meaningful extraction tests. Ioana confirms the fixture and batch format.
-- [ ] Update this guide with actual commands, selected relationships and known limitations.
 
-## Demonstration
+   ```dotenv
+   SQL_DATABASE_URL=postgresql+psycopg://READER:ENCODED_PASSWORD@127.0.0.1:5434/eyetrackdb
+   ```
 
-Show the source schema, explain the two key relationships and show how extracted counts and one sanitized key chain match SQL. Hide the connection string.
+3. The reader needs CONNECT on the database, USAGE on processed and SELECT on the three tables below. Restart the process after changing the URL because it caches the engine. Shell variables take precedence over .env.
+4. Run from the repository root.
+
+```sh
+pytest -q tests/test_sql.py
+python -m scripts.extract_sql
+python -m scripts.extract_sql --batch-size 500 --preview sql-preview.json
+```
+
+Each run verifies read-only mode, streams all rows and prints counts including zeros. The optional JSON file contains up to five records per table keyed by qualified table name. It never overwrites an existing file. Timestamps use ISO 8601, nulls remain null and non-finite floats become strings (`nan`, `inf`, `-inf`). Treat previews as private. Only names matching `sql-preview*.json` are ignored automatically. The samples are independent and may omit related rows.
+
+## Source mappings
+
+Based on EyeTrackDB's `sql/create_tables.sql` and integrity migration.
+
+| Source | Primary key | Foreign keys |
+|---|---|---|
+| processed.sessions | session_id | import_file_id → staging.import_files, optional device_id, participant_id and task_id → processed.devices, participants and tasks |
+| processed.gaze_samples | sample_id | session_id → processed.sessions, raw_id → staging.raw_gaze_data |
+| processed.eye_measurements | sample_id + eye | sample_id → processed.gaze_samples |
+
+Each session can have many samples. Each sample has at most one L and one R measurement. Neither child rows nor optional metadata are required to emit a parent. External foreign key values are retained without reading the five external tables.
+
+## Implementation and handoff to Ioana
+
+- `app/config/settings.py` already supplies the optional secret. `app/sql/connection.py` provides lazy `get_engine()`, `verify_connection()` and `read_snapshot()` using Psycopg 3.
+- `app/sql/models.py` describes existing columns and constraints with SQLAlchemy Core. No production DDL runs.
+- `app/sql/extractor.py` runs one ordered SELECT per table in a single repeatable-read, read-only transaction. Server-side cursors limit memory. There are no joins or per-row queries.
+- `scripts/extract_sql.py` handles verification, counting, preview and exit codes. A nonzero exit indicates failure. For connection failures check the server, URL and permissions. For query failures check the deployed schema.
+- `tests/test_sql.py` uses mocks and disposable SQLite fixtures for offline tests. A separate temporary PostgreSQL 16 smoke run used Project 1 DDL and synthetic rows. Neither establishes real dataset counts.
+
+Use the generator directly, independently of the CLI.
+
+```python
+from contextlib import closing
+from app.sql.extractor import extract_records
+
+with closing(extract_records(batch_size=1000)) as batches:
+    for batch in batches:
+        for record in batch["records"]:
+            identity = tuple(record[column] for column in batch["primary_key"])
+            # Use batch["table"] and identity together as the source identity.
+```
+
+Each batch is a dictionary with these fields.
+
+| Field | Value |
+|---|---|
+| table | Schema-qualified source name |
+| primary_key | Ordered list of key columns, e.g. `["sample_id", "eye"]` |
+| foreign_keys | Local column → qualified target column, e.g. `{"sample_id": "processed.gaze_samples.sample_id"}` |
+| records | Nonempty list of dictionaries using exact SQL column names and native Python int, float, bool, str, timezone-aware datetime or None |
+
+Batches arrive in the table order above, sorted by primary key within each table. Empty tables emit no batches. Related records can span batches. Preserve both measurement key fields. Consume promptly to release the snapshot. If a SourceError interrupts iteration, discard partial counts and retry from a new snapshot.
+
+## Live verification and demo
+
+- [x] Implement the three mappings, read-only stream, preview and tests.
+- [ ] Run against populated EyeTrackDB and compare each printed count with an independent COUNT(*) on a stable dataset.
+- [ ] Trace one sanitized session_id and sample_id through the three tables with Ioana. Show both eye identifiers when available. Keep credentials and sensitive recordings off screen.
