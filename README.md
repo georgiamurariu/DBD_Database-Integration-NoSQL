@@ -1,6 +1,6 @@
 # DBD Project 2 – Database Integration & NoSQL
 
-**Skeleton only.** This university assignment will move related Project 1 records into MongoDB Atlas and expose one major collection through a REST API. The goal is to preserve relationships, justify the document model and demonstrate repeatable migration and MongoDB-only CRUD.
+**PostgreSQL extraction implemented. Live EyeTrackDB verification pending.** This university assignment will move related Project 1 records into MongoDB Atlas and expose one major collection through a REST API. The goal is to preserve relationships, justify the document model and demonstrate repeatable migration and MongoDB-only CRUD.
 
 ```mermaid
 flowchart LR
@@ -24,7 +24,7 @@ app/
   mongodb/      Atlas connection and document definitions
   migration/    transformation, loading and orchestration
   api/          routes, validation and services
-scripts/        future command-line entry points
+scripts/        SQL extraction CLI and future migration commands
 sql/            Project 1 reproduction instructions and future scripts
 tests/          smoke tests, later module tests
 docs/           architecture, work guides and delivery plans
@@ -44,7 +44,7 @@ uvicorn app.main:app --reload
 
 On Windows PowerShell use `py -3.11 -m venv .venv` and `.venv\Scripts\Activate.ps1`. Open [home](http://127.0.0.1:8000/), [health](http://127.0.0.1:8000/health) or [Swagger UI](http://127.0.0.1:8000/docs). Health checks only the running process.
 
-No credentials are required. Optionally run `cp .env.example .env`. Environment variables override the file. Keep credentials and raw data out of Git.
+FastAPI and offline tests require no credentials. Optionally run `cp .env.example .env`. Environment variables override the file. Keep credentials and raw data out of Git.
 
 | Setting | Purpose |
 |---|---|
@@ -76,9 +76,20 @@ Open a pull request into `main` with test evidence and contract changes. Ask the
 
 - [x] Shared skeleton, settings, root, liveness, Swagger and smoke tests
 - [x] [Architecture](docs/ARCHITECTURE.md), team guides and delivery plans
-- [ ] 1. Confirm Project 1, provide [SQL reproduction scripts](sql/README.md) and extract three related tables
+- [x] 1. Implement EyeTrackDB extraction for three related tables
+- [ ] Verify live counts and finalize [SQL reproduction instructions](sql/README.md)
 - [ ] 2. Provision Atlas, agree on the document model and test repeatable migration
 - [ ] 3. Implement and test MongoDB-only CRUD and document it in Swagger
 - [ ] 4. Reproduce the workflow from a clean checkout and submit the code, required SQL scripts, [2–5 page PDF](docs/DOCUMENTATION_OUTLINE.md) and [3–5 minute video](docs/DEMO_PLAN.md)
 
-The scripts currently exit with an unimplemented message. No database or CRUD capability is tested yet.
+## Extract from EyeTrackDB
+
+Use the existing PostgreSQL 17 source. Set `SQL_DATABASE_URL` privately in Project 2's .env using a reader account for `127.0.0.1:5434/eyetrackdb` (the default Project 1 endpoint). See [Georgiana's guide](docs/README_GEORGIANA.md) for permissions, URL format and the batch contract.
+
+```sh
+python -m scripts.extract_sql
+# Optional private sample, up to five rows per table
+python -m scripts.extract_sql --batch-size 500 --preview sql-preview.json
+```
+
+The CLI verifies read-only mode and counts processed.sessions → processed.gaze_samples (session_id) → processed.eye_measurements (sample_id). Measurements use the composite key (sample_id, eye). The migration scripts and CRUD remain placeholders.
