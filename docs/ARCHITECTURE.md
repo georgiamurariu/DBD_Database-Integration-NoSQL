@@ -1,6 +1,6 @@
 # System architecture
 
-One Python repository contains a batch workflow and a separately started HTTP application. The HTTP foundation and read-only SQL extractor run independently. Atlas migration and CRUD are pending.
+One Python repository contains a batch workflow and a separately started HTTP application. The HTTP foundation and read-only SQL extractor run independently. Atlas migration runs explicitly. Live validation and CRUD are pending.
 
 ```mermaid
 flowchart LR
@@ -15,7 +15,7 @@ flowchart LR
 
 - `app.config` reads optional environment settings. Validate required secrets when invoking the relevant operation. Never connect during import.
 - Georgiana's `app.sql` owns SQLAlchemy engine and connection lifetime, relational mappings and SELECT queries. The source remains read-only during migration.
-- Ioana's `app.migration.migrate` will coordinate extraction, pure transformation and loading. Thin `scripts/` wrappers will support separate extraction, migration and verification runs.
+- Ioana's `app.migration.migrate` coordinates extraction, disk-backed transformation and loading. Thin `scripts/` wrappers support separate extraction, migration and verification runs.
 - Ioana's `app.mongodb` owns PyMongo client lifetime, collection access, document validation and indexes. Use Atlas cloud for the target.
 - Luca's `app.api` routes handle HTTP, schemas handle JSON validation and services use the agreed MongoDB collection. `app.main` registers the router under `/api`. HTTP requests never trigger migration or access SQL.
 
@@ -25,10 +25,8 @@ flowchart LR
 
 Each batch provides `table`, `primary_key`, `foreign_keys` and `records`. Rows preserve native timestamps, nullable values and external key values. See the [SQL guide](README_GEORGIANA.md) for exact types, permissions, CLI and tests. Empty tables emit no batches. The JSON preview is for inspection only.
 
-**Ioana → Luca.** Publish a collection accessor, sample sanitized document, BSON types, public ID conversion, required and mutable fields, references, unique constraints and deletion rules. Agree on which fields a migration rerun may overwrite after API edits.
+**Ioana → Luca.** `app.mongodb.collections.get_collections()` returns sessions and gaze_samples in that order. SQL integer keys become _id and remain named, sparse unique fields. The indexed gaze_samples.session_id reference prevents unbounded session growth. Each sample embeds the bounded L/R array shared with its readers. See [exact BSON fields, Atlas setup, commands and ownership rules](README_IOANA.md).
 
-**Verification.** Compare source keys against stored identities. Count embedded children separately from parent documents. Check references, duplicate keys and rerun behavior. Keep verification independent of HTTP.
+**Migration.** The explicit CLI checks access and creates indexes. Dry-run bypasses MongoDB entirely. Temporary SQLite tables enforce parent references across the full extraction. Indexed joins assemble complete samples after the SQL snapshot closes. Memory follows batch size and disk use follows source size. Ordered bulk upserts match _id and source=EyeTrackDB, replace SQL-owned fields and retain API additions. A retry can complete partial writes without resets.
 
-## Open decisions
-
-EyeTrackDB is the PostgreSQL 17 source. The live endpoint and reader credentials are still needed to verify real counts and cardinalities. Choose document boundaries based on measured child counts and query patterns. Avoid unbounded arrays. The final collection and resource path remain open.
+**Verification.** A separate read-only CLI reconstructs expected documents and compares all fields by SQL key, including references and embedded children. Only source-tagged counts must match. Live counts and Luca’s HTTP resource path remain open.

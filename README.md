@@ -1,6 +1,6 @@
 # DBD Project 2 – Database Integration & NoSQL
 
-**PostgreSQL extraction implemented. Live EyeTrackDB verification pending.** This university assignment will move related Project 1 records into MongoDB Atlas and expose one major collection through a REST API. The goal is to preserve relationships, justify the document model and demonstrate repeatable migration and MongoDB-only CRUD.
+**SQL extraction and Atlas migration implemented. Live verification pending.** This university assignment will move related Project 1 records into MongoDB Atlas and expose one major collection through a REST API. The goal is to preserve relationships, justify the document model and demonstrate repeatable migration and MongoDB-only CRUD.
 
 ```mermaid
 flowchart LR
@@ -24,9 +24,9 @@ app/
   mongodb/      Atlas connection and document definitions
   migration/    transformation, loading and orchestration
   api/          routes, validation and services
-scripts/        SQL extraction CLI and future migration commands
+scripts/        SQL extraction, migration and verification commands
 sql/            Project 1 reproduction instructions and future scripts
-tests/          smoke tests, later module tests
+tests/          offline API, extraction and migration tests
 docs/           architecture, work guides and delivery plans
 ```
 
@@ -78,7 +78,8 @@ Open a pull request into `main` with test evidence and contract changes. Ask the
 - [x] [Architecture](docs/ARCHITECTURE.md), team guides and delivery plans
 - [x] 1. Implement EyeTrackDB extraction for three related tables
 - [ ] Verify live counts and finalize [SQL reproduction instructions](sql/README.md)
-- [ ] 2. Provision Atlas, agree on the document model and test repeatable migration
+- [x] 2. Implement document transformation, repeatable loading and read-only reconciliation
+- [ ] Provision Atlas and verify two live runs
 - [ ] 3. Implement and test MongoDB-only CRUD and document it in Swagger
 - [ ] 4. Reproduce the workflow from a clean checkout and submit the code, required SQL scripts, [2–5 page PDF](docs/DOCUMENTATION_OUTLINE.md) and [3–5 minute video](docs/DEMO_PLAN.md)
 
@@ -92,4 +93,16 @@ python -m scripts.extract_sql
 python -m scripts.extract_sql --batch-size 500 --preview sql-preview.json
 ```
 
-The CLI verifies read-only mode and counts processed.sessions → processed.gaze_samples (session_id) → processed.eye_measurements (sample_id). Measurements use the composite key (sample_id, eye). The migration scripts and CRUD remain placeholders.
+The CLI verifies read-only mode and counts processed.sessions → processed.gaze_samples (session_id) → processed.eye_measurements (sample_id). Measurements use the composite key (sample_id, eye). CRUD remains pending.
+
+## Migrate and verify
+
+Follow [Ioana’s Atlas Free setup and document contract](docs/README_IOANA.md) for private settings, synthetic examples, sizing and retry instructions. Run with a stable SQL source.
+
+```sh
+python -m scripts.migrate_data --dry-run --batch-size 1000
+python -m scripts.migrate_data
+python -m scripts.verify_migration
+```
+
+Dry-run requires SQL only. Temporary SQLite storage joins batches on disk. Each gaze_samples document references sessions by session_id and embeds up to two eyes. SQL-keyed upserts preserve unrelated API documents. Repeat the last two commands to check idempotency. Live counts remain unknown.
