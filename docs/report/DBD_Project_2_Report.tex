@@ -1,0 +1,132 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.1cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,booktabs,tabularx,array,xcolor,listings,tikz,hyperref,fancyhdr}
+\usetikzlibrary{positioning,arrows.meta}
+\definecolor{navy}{HTML}{183B52}
+\definecolor{light}{HTML}{F1F5F7}
+\hypersetup{colorlinks=true,linkcolor=navy,urlcolor=navy}
+\pagestyle{fancy}\fancyhf{}\lhead{\small DBD Project 2}\rhead{\small EyeTrackDB Integration}\cfoot{\thepage}
+\setlength{\headheight}{14pt}\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
+\lstset{basicstyle=\ttfamily\small,backgroundcolor=\color{light},frame=single,rulecolor=\color{light},breaklines=true,showstringspaces=false,columns=fullflexible,aboveskip=5pt,belowskip=5pt}
+\newcommand{\code}[1]{\texttt{#1}}
+\begin{document}
+\begin{center}
+{\small Technical University of Cluj-Napoca\\Faculty of Automation and Computer Science}\par\vspace{9pt}
+{\LARGE\bfseries\color{navy} Database Integration \& NoSQL}\par
+{\large Project 2 -- EyeTrackDB}\par\vspace{5pt}
+Georgiana Murariu, Ioana, Luca\\December 2026
+\end{center}
+\section{Introduction}
+This project extends EyeTrackDB, the relational database developed in Project 1 for storing Tobii eye-tracking recordings. Its purpose is to transfer existing relational data into a cloud-hosted MongoDB database and expose a REST API for managing the resulting documents. The original relational structure is retained as the source, while the destination is designed around the relationships and access patterns of the data.
+
+The implementation uses Python 3.11, SQLAlchemy and Psycopg for PostgreSQL access, PyMongo for MongoDB operations, FastAPI for HTTP endpoints, Pydantic for validation, Uvicorn for serving the application, and pytest for automated testing. PostgreSQL 16 runs locally without Docker; MongoDB Atlas hosts the destination database on a free cluster.
+\section{System architecture}
+\begin{center}
+\begin{tikzpicture}[node distance=7mm, every node/.style={font=\small}, block/.style={draw=navy,rounded corners=3pt,fill=light,align=center,minimum width=3.4cm,minimum height=1.05cm}, arr/.style={-{Stealth},thick,draw=navy}]
+\node[block] (sql) {PostgreSQL 16\\Project 1 data};
+\node[block,right=of sql] (ext) {SQL extraction\\SQLAlchemy / Psycopg};
+\node[block,right=of ext] (etl) {Transformation\\SQLite staging};
+\node[block,below=of etl] (mongo) {MongoDB Atlas\\sessions / gaze\_samples};
+\node[block,left=of mongo] (api) {FastAPI / PyMongo\\CRUD services};
+\node[block,left=of api] (ui) {Swagger UI\\HTTP client};
+\draw[arr] (sql)--(ext);\draw[arr] (ext)--(etl);\draw[arr] (etl)--(mongo);\draw[<->,thick,draw=navy] (mongo)--(api);\draw[<->,thick,draw=navy] (api)--(ui);
+\end{tikzpicture}
+\end{center}
+The migration is executed separately from the API. The extraction module reads PostgreSQL using read-only transactions; the migration module converts the results into MongoDB documents. Once loaded, API requests access MongoDB exclusively, without querying PostgreSQL or automatically running the migration. Database configuration is supplied through environment variables, and credentials are excluded from version control.
+\newpage
+\section{Relational database and extraction}
+The source database, \code{eyetrack\_project2}, was reconstructed locally using the original EyeTrackDB SQL scripts and two Tobii CSV recordings. The \code{staging} schema contains imported files and raw gaze records. The original ETL procedure cleans and converts raw values into the \code{processed} schema. Of its six tables, three related tables are used as the migration source.
+\begin{center}
+\begin{tikzpicture}[node distance=8mm,every node/.style={font=\small},entity/.style={draw=navy,rounded corners=2pt,align=left,fill=light,inner sep=8pt}]
+\node[entity] (s) {\textbf{sessions}\\session\_id (PK)\\import\_file\_id (FK)\\device\_id, participant\_id, task\_id\\started\_at, ended\_at};
+\node[entity,right=of s] (g) {\textbf{gaze\_samples}\\sample\_id (PK)\\session\_id (FK)\\raw\_id (FK)\\timestamps};
+\node[entity,below=of g] (e) {\textbf{eye\_measurements}\\sample\_id (PK, FK)\\eye (PK: L or R)\\gaze, pupil and origin fields};
+\draw[-{Stealth},thick] (s)--node[above,font=\scriptsize]{1:N} (g);\draw[-{Stealth},thick] (g)--node[right,font=\scriptsize]{1:0..2} (e);
+\end{tikzpicture}
+\end{center}
+A session can contain many gaze samples. Each gaze sample belongs to one session and may have up to two eye measurements. The composite primary key \code{(sample\_id, eye)} distinguishes left and right eye records. References to other source tables are retained as identifiers, although those tables are not migrated.
+
+\par\noindent\begin{tabularx}{\linewidth}{Xr}\toprule Source table & Extracted rows\\\midrule
+\code{processed.sessions} & 2\\
+\code{processed.gaze\_samples} & 103,870\\
+\code{processed.eye\_measurements} & 207,740\\\midrule Total & 311,612\\\bottomrule\end{tabularx}
+
+The SQL connection is created lazily in \code{app/sql/connection.py}. Table definitions are mapped in \code{app/sql/models.py}. The extractor in \code{app/sql/extractor.py} reads batches in primary-key order using a consistent repeatable-read transaction. Each batch contains the source table name, primary-key columns, foreign-key metadata and original records. This preserves relationships and avoids duplicating parent rows through joins. The extraction command is \code{python -m scripts.extract\_sql}.
+\newpage
+\section{MongoDB document design and migration}
+The destination database \code{eyetrack\_project2} is hosted on the Atlas cluster \code{DBDproj2}. It uses a mixed model of references and embedded documents. Sessions are stored separately because a session may contain tens of thousands of samples; embedding them all would produce unbounded documents. Eye measurements are embedded within their parent sample because the number of measurements per sample is bounded and they are naturally accessed together.
+\begin{lstlisting}[caption={Illustrative session and gaze sample documents (selected fields).}]
+// sessions
+{"_id": 1, "source": "EyeTrackDB", "session_id": 1,
+ "import_file_id": 1, "started_at": null, "ended_at": null}
+// gaze_samples
+{"_id": 5, "source": "EyeTrackDB", "sample_id": 5,
+ "session_id": 1, "raw_id": 5,
+ "eye_measurements": [
+   {"sample_id": 5, "eye": "L", "gaze_x": 0.45},
+   {"sample_id": 5, "eye": "R", "gaze_x": 0.47}
+ ]}
+\end{lstlisting}
+The examples are illustrative, not verbatim exports. The implemented schema retains all selected SQL columns, including nullable fields and timestamps represented as UTC ISO 8601 strings. SQL identifiers are preserved as integer MongoDB identifiers. Unique sparse indexes on \code{session\_id} and \code{sample\_id}, together with a sample index on \code{session\_id}, support uniqueness and filtering.
+
+\textbf{Migration workflow.} The transformer uses temporary SQLite staging to associate measurements with samples across extraction batches without retaining the entire dataset in memory. It validates keys and relationships before producing complete documents. The loader uses batched PyMongo upserts with stable source identifiers. Unchanged documents are skipped on subsequent runs; collections are not dropped or reset. Documents created through the API are kept separate through an ownership field.
+\begin{lstlisting}
+python -m scripts.migrate_data --dry-run --batch-size 1000
+python -m scripts.migrate_data --batch-size 1000
+python -m scripts.verify_migration
+\end{lstlisting}
+The dry run validates transformation without writing to Atlas. The verification command reconciles migrated source identifiers, references, embedded measurements and stored values. The cloud database contains 2 session documents and 103,870 gaze sample documents, with 207,740 embedded eye measurements.
+\newpage
+\section{REST API}
+The API is implemented in \code{app/api/routes.py}, \code{schemas.py} and \code{services.py}. Routes handle HTTP requests, Pydantic models validate inputs and responses, and the service layer executes MongoDB operations. Swagger UI is available at \url{http://127.0.0.1:8000/docs} after starting Uvicorn.
+\par\noindent\begin{tabularx}{\linewidth}{@{}lXl@{}}\toprule Method & Endpoint & Success\\\midrule
+GET & \code{/}, \code{/health}, \code{/health/mongodb} & 200\\
+GET & \code{/api/sessions}, \code{/api/sessions/\{id\}} & 200\\
+POST & \code{/api/gaze-samples} & 201\\
+GET & \code{/api/gaze-samples} & 200\\
+GET & \code{/api/gaze-samples/\{id\}} & 200\\
+PATCH & \code{/api/gaze-samples/\{id\}} & 200\\
+DELETE & \code{/api/gaze-samples/\{id\}} & 204\\\bottomrule\end{tabularx}
+
+Listing supports pagination (default 20, maximum 100), offset and optional session and source filters. Integer identifiers address migrated documents; API-created documents use ObjectIds serialized as hexadecimal strings. The API validates session existence and unique left/right measurement identifiers. Migrated documents are read-only; full CRUD is available for API-owned samples. Updates and deletes include the ownership field in their database filters, protecting the original recordings.
+\begin{lstlisting}[caption={Illustrative CRUD request and response sequence.}]
+POST /api/gaze-samples
+{"session_id":1,"device_timestamp":123456,
+ "eye_measurements":[{"eye":"L","gaze_x":0.45}]}
+201 Created -> {"_id":"674abc1234567890abcdef12",
+                 "source":"API", "session_id":1, ...}
+GET /api/gaze-samples/674abc1234567890abcdef12
+200 OK -> created document
+PATCH /api/gaze-samples/674abc1234567890abcdef12
+{"device_timestamp":123457}
+200 OK -> updated document
+DELETE /api/gaze-samples/674abc1234567890abcdef12
+204 No Content
+GET /api/gaze-samples/674abc1234567890abcdef12
+404 Not Found -> {"detail":"Gaze sample not found"}
+\end{lstlisting}
+The identifier and values above are examples; the actual POST response supplies the identifier for subsequent operations. Validation errors return 422, protected writes return 409, missing resources return 404, and database availability failures return 503 without exposing connection details.
+\newpage
+\section{Testing and results}
+The complete automated test suite passed 62 tests, covering SQL connectivity and extraction, migration transformations, cross-batch relationships, duplicate prevention, validation, API operations and error handling. A separate live integration test was executed against MongoDB Atlas. It created a temporary sample, retrieved and updated it, then deleted it and confirmed that subsequent retrieval returned HTTP 404. Original migrated documents remained intact.
+\par\noindent\begin{tabularx}{\linewidth}{Xr}\toprule Verification & Actual result\\\midrule
+Automated tests & 62 passed\\
+SQL extraction & 311,612 rows\\
+MongoDB sessions & 2 documents\\
+MongoDB gaze samples & 103,870 documents\\
+Missing / invalid migrated records & 0 / 0\\
+Repeated migration: inserted / updated & 0 / 0\\
+Repeated migration: skipped & 103,872\\
+Live CRUD test & PASS\\
+Post-CRUD migration reconciliation & PASS\\\bottomrule\end{tabularx}
+
+\section{Challenges and possible improvements}
+The main implementation challenge was preserving parent-child associations when related SQL records arrive in separate batches. Temporary indexed staging solved this while keeping memory usage bounded by batch processing. A second challenge was making migration repeatable without duplicating records or overwriting API-owned documents; stable identifiers and ownership-aware upserts addressed this issue.
+
+During live API validation, a TLS handshake error prevented Atlas access. Adding the current public IP address to the Atlas access list restored connectivity, after which the complete live CRUD test and reconciliation passed. Credentials are maintained in a private environment file, and original CSV recordings are excluded from Git. Future improvements could include automated migration scheduling, more detailed progress reporting, improved indexing based on real query patterns, and authentication and authorization before exposing the API beyond a local demonstration.
+\section{Conclusion}
+The project demonstrates the complete integration of a relational database with a cloud-hosted document database. Data from three related PostgreSQL tables was extracted, transformed into two MongoDB collections and verified against the source. The REST API supports complete CRUD operations for API-owned documents while protecting the migrated dataset. The successful migration, repeated execution without duplicates and live API validation confirm that the implemented workflow meets the technical objectives of the assignment.
+
+\textbf{Repository:} \url{https://github.com/georgiamurariu/DBD_Database-Integration-NoSQL}
+\end{document}
