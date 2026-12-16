@@ -21,3 +21,6 @@ credentials/
 *.p12
 *.pfx
 sql-preview*.json
+
+# Local eye-tracking datasets
+/data/*.csv
