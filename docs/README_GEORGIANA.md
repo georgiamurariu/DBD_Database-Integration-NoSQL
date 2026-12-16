@@ -1,17 +1,17 @@
 # Georgiana — PostgreSQL extraction
 
-The read-only extractor and CLI are implemented. The live Project 1 run is pending. No MongoDB configuration is needed.
+The read-only extractor and CLI are implemented. The live read-only run counted 2 sessions, 103870 gaze samples and 207740 eye measurements. No MongoDB configuration is needed.
 
 ## Source and setup
 
-EyeTrackDB uses PostgreSQL 17. Its Compose configuration publishes database `eyetrackdb` on host `127.0.0.1:5434`. Use the existing populated instance. Project 2 never initializes tables or runs Project 1's ETL.
+The verified setup uses standalone PostgreSQL 16 with a separate local `eyetrack_project2` database. Follow the [schema, authorized CSV import and ETL steps](../README.md#standalone-postgresql-16-setup) once on a fresh instance. Extraction only reads processed tables.
 
 1. From the Project 2 root, activate the environment and install dependencies as described in the [main README](../README.md).
 2. If there is no local configuration, run `cp -n .env.example .env`. Set the following variable privately, replacing placeholders with a reader account. URL-encode special characters in credentials. Use the actual host and port if different.
 
 
    ```dotenv
-   SQL_DATABASE_URL=postgresql+psycopg://READER:ENCODED_PASSWORD@127.0.0.1:5434/eyetrackdb
+   SQL_DATABASE_URL=postgresql+psycopg://READER:ENCODED_PASSWORD@127.0.0.1:5432/eyetrack_project2
    ```
 
 3. The reader needs CONNECT on the database, USAGE on processed and SELECT on the three tables below. Restart the process after changing the URL because it caches the engine. Shell variables take precedence over .env.
@@ -72,5 +72,5 @@ Batches arrive in the table order above, sorted by primary key within each table
 ## Live verification and demo
 
 - [x] Implement the three mappings, read-only stream, preview and tests.
-- [ ] Run against populated EyeTrackDB and compare each printed count with an independent COUNT(*) on a stable dataset.
-- [ ] Trace one sanitized session_id and sample_id through the three tables with Ioana. Show both eye identifiers when available. Keep credentials and sensitive recordings off screen.
+- [x] Stream all three tables from the populated standalone database.
+- [x] Verified extraction against the populated standalone database. Counts were 2 sessions, 103870 gaze samples and 207740 eye measurements. Keep credentials and sensitive recordings off screen during demonstration.

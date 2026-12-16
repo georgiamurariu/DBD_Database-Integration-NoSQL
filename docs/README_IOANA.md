@@ -1,6 +1,6 @@
 # Ioana — EyeTrackDB to MongoDB Atlas
 
-The migration, read-only audit and offline tests are implemented. Live EyeTrackDB access, Atlas connectivity, dataset size and a verified second cloud run remain pending. No migration runs at HTTP startup.
+Ioana’s migration, read-only audit and tests are completed and validated against Atlas. The team verified [standalone PostgreSQL 16](../README.md#standalone-postgresql-16-setup) against DBDproj2. The audit passed for 2 sessions, 103870 gaze samples and 207740 embedded measurements with zero missing, invalid or count differences. A second migration inserted 0, updated 0 and skipped all 103872 documents. No migration runs at HTTP startup.
 
 ## Configure a private target
 
@@ -9,7 +9,7 @@ The migration, read-only audit and offline tests are implemented. Live EyeTrackD
 3. Activate the environment from the [root guide](../README.md). Run `cp -n .env.example .env` and replace the placeholders privately. Percent-encode special characters in credentials. Use the existing [PostgreSQL reader](README_GEORGIANA.md). Never commit the file or print the URI.
 
 ```dotenv
-SQL_DATABASE_URL=postgresql+psycopg://READER:ENCODED_PASSWORD@127.0.0.1:5434/eyetrackdb
+SQL_DATABASE_URL=postgresql+psycopg://READER:ENCODED_PASSWORD@127.0.0.1:5432/eyetrack_project2
 MONGODB_URI=mongodb+srv://USER:ENCODED_PASSWORD@CLUSTER.mongodb.net/?retryWrites=true&w=majority
 MONGODB_DATABASE=eyetrack_project2
 ```
@@ -81,4 +81,4 @@ sessions, gaze_samples = get_collections()
 # Call close_client() at process shutdown after all requests finish.
 ```
 
-Keep migrated IDs, source, references and SQL fields read-only for durable edits. Store API annotations in separate top-level fields. Use generated ObjectIds for new API documents, omit the reserved source tag and unused SQL identity fields (even null participates in a sparse unique index). Preserve valid session references and prevent deletion of referenced sessions. Parse migrated IDs as integers, distinguish ObjectIds explicitly and serialize large integers as decimal strings for clients with limited numeric precision. HTTP validation, routes and CRUD behavior remain Luca's work.
+[Luca’s API](README_LUCA.md) keeps migrated data read-only. New samples use ObjectIds and source=API. They omit SQL identity fields because even null participates in a sparse unique index. Integer timestamps remain JSON numbers, so use a precision-preserving client.

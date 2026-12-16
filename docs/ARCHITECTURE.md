@@ -1,6 +1,6 @@
 # System architecture
 
-One Python repository contains a batch workflow and a separately started HTTP application. The HTTP foundation and read-only SQL extractor run independently. Atlas migration runs explicitly. Live validation and CRUD are pending.
+One Python repository contains a batch workflow and a separately started HTTP application. The HTTP foundation and read-only SQL extractor run independently. Atlas migration runs explicitly. The verified source uses local PostgreSQL 16 and the target is DBDproj2.
 
 ```mermaid
 flowchart LR
@@ -29,4 +29,12 @@ Each batch provides `table`, `primary_key`, `foreign_keys` and `records`. Rows p
 
 **Migration.** The explicit CLI checks access and creates indexes. Dry-run bypasses MongoDB entirely. Temporary SQLite tables enforce parent references across the full extraction. Indexed joins assemble complete samples after the SQL snapshot closes. Memory follows batch size and disk use follows source size. Ordered bulk upserts match _id and source=EyeTrackDB, replace SQL-owned fields and retain API additions. A retry can complete partial writes without resets.
 
-**Verification.** A separate read-only CLI reconstructs expected documents and compares all fields by SQL key, including references and embedded children. Only source-tagged counts must match. Live counts and Luca’s HTTP resource path remain open.
+**Verification.** A separate read-only CLI reconstructs expected documents and compares all fields by SQL key, including references and embedded children. Live reconciliation passed with PostgreSQL counts of 2 sessions, 103870 samples and 207740 measurements and MongoDB counts of 2 sessions and 103870 samples. Missing=0, invalid=0 and count differences=0. The repeat load inserted 0, updated 0 and skipped 103872 documents.
+
+## HTTP boundary
+
+FastAPI serves synchronous handlers in its worker pool. Pydantic rejects extra keys before a service constructs a MongoDB query. Session reads use integer _id. Sample reads support both SQL integers and ObjectIds. The API checks session existence before insertion or reassignment. Sessions are read-only here, so no HTTP operation can remove a parent. External writers must maintain that relationship.
+
+Lists use a filtered count plus an ascending _id cursor with skip and limit. Concurrent writes can change totals between queries. The existing _id and session_id indexes support lookups. A source-only count may scan the collection. No startup DDL runs.
+
+POST /api/gaze-samples generates an ObjectId. PATCH and DELETE match both _id and source=API in the write itself. A subsequent lookup distinguishes missing from protected records when the write misses. Migration upserts use integer keys and source=EyeTrackDB. Live API integration passed against Atlas. Create returned 201, reads and update returned 200, delete returned 204 and the deleted sample returned 404. The temporary API document was deleted and migrated data was preserved. The lazy client closes on shutdown. Only /health/mongodb pings Atlas for health monitoring.
